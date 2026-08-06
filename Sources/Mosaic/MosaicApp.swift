@@ -4,24 +4,34 @@ import SwiftUI
 @main
 struct MosaicApp: App {
     @State private var log = SpikeLog()
+    /// Set MOSAIC_SPIKE=1 to run the Phase 0 measurement harness instead of the
+    /// app. It is kept because it is what produced the numbers in
+    /// `docs/phase-0-findings.md`, and those numbers are machine-specific — a new
+    /// Mac, or a change to iCloud Optimize Storage, is a reason to re-measure.
+    private let runSpike = ProcessInfo.processInfo.environment["MOSAIC_SPIKE"] == "1"
     /// Set MOSAIC_SPIKE_EXIT=1 to run the spike and quit — lets the whole check
     /// run from a terminal without a human closing the window.
     private let exitWhenDone = ProcessInfo.processInfo.environment["MOSAIC_SPIKE_EXIT"] == "1"
 
     var body: some Scene {
-        WindowGroup("Mosaic — Phase 0 Spike") {
-            SpikeReportView(log: log)
-                .frame(minWidth: 720, minHeight: 480)
-                .task {
-                    // PhotoKit's TCC prompt needs a foreground app to attach to.
-                    NSApp.activate(ignoringOtherApps: true)
-                    await PhotoKitSpike(log: log).run()
-                    if exitWhenDone {
-                        NSApp.terminate(nil)
+        WindowGroup(runSpike ? "Mosaic — Phase 0 Spike" : "Mosaic") {
+            if runSpike {
+                SpikeReportView(log: log)
+                    .frame(minWidth: 720, minHeight: 480)
+                    .task {
+                        // PhotoKit's TCC prompt needs a foreground app to attach to.
+                        NSApp.activate(ignoringOtherApps: true)
+                        await PhotoKitSpike(log: log).run()
+                        if exitWhenDone {
+                            NSApp.terminate(nil)
+                        }
                     }
-                }
+            } else {
+                LibraryView()
+                    .frame(minWidth: 720, minHeight: 480)
+            }
         }
-        .defaultSize(width: 860, height: 620)
+        .defaultSize(width: 1100, height: 760)
     }
 }
 

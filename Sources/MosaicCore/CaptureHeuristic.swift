@@ -87,6 +87,13 @@ public enum CaptureHeuristic {
         return .notCaptured(reason: .noCaptureMetadata)
     }
 
+    /// Prefer `classify` when the answer drives *how much* rather than *whether*.
+    ///
+    /// Measured against the real library (13,664 assets, `docs/phase-1-findings.md`)
+    /// this is true for **99.3%** of assets, because essentially every asset has a
+    /// creation date. As a weighting signal it is therefore useless — the split
+    /// worth using lives in the verdict's reason, which divides the same library
+    /// 73% with-location / 26% date-only.
     public static func likelyCaptured(_ s: AssetSignals) -> Bool {
         classify(s).isCaptured
     }
