@@ -1,0 +1,34 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>CFBundleDevelopmentRegion</key>
+	<string>en</string>
+	<key>CFBundleExecutable</key>
+	<string>Mosaic</string>
+	<key>CFBundleIdentifier</key>
+	<string>com.harshalwasnik.mosaic</string>
+	<key>CFBundleInfoDictionaryVersion</key>
+	<string>6.0</string>
+	<key>CFBundleName</key>
+	<string>Mosaic</string>
+	<key>CFBundlePackageType</key>
+	<string>APPL</string>
+	<key>CFBundleShortVersionString</key>
+	<string>0.1.0</string>
+	<key>CFBundleVersion</key>
+	<string>1</string>
+	<key>LSMinimumSystemVersion</key>
+	<string>14.0</string>
+	<key>NSHighResolutionCapable</key>
+	<true/>
+	<key>NSPrincipalClass</key>
+	<string>NSApplication</string>
+	<!-- Required for the TCC prompt. Without this the app is killed on first
+	     PhotoKit call rather than being offered a permission dialog. -->
+	<key>NSPhotoLibraryUsageDescription</key>
+	<string>Mosaic reads your Photos library to display your photos and videos.</string>
+	<key>NSPhotoLibraryAddUsageDescription</key>
+	<string>Mosaic needs permission to modify items in your Photos library.</string>
+</dict>
+</plist>
