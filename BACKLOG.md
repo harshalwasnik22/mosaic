@@ -55,6 +55,17 @@ that the wall moves.
 
 ## Deferred, with the trigger that should un-defer it
 
+- **The 256-layer ceiling cannot cover a large external display.** Measured at the
+  Phase 3 tile size: a 1440×932 viewport needs 99 layers against a bound of 256,
+  but a 3456×2160 one needs **601** — the pool clamps at 256 and the cells beyond
+  it have no layer to draw into. Pre-existing, not caused by the smaller tiles;
+  they only make it bite sooner. Harmless on this Mac, whose panel is 2880×1864
+  Retina = 1440×932 points. Raising the ceiling is *not* the fix: 256 tiles at the
+  352px wall bucket is ~127 MB of distinct thumbnails, already half the 256 MB
+  cache cap, and 601 would thrash it. The fix is to grow tile size with viewport
+  area on large displays rather than tile count. Un-defer when an external monitor
+  is plugged in.
+
 - **GRDB / persistence.** The core tier is in memory and rebuilds in ~450 ms.
   Add a database when the enriched tier lands (Phase 6) — EXIF and QuickTime reads
   are expensive and can hit the network, which is data actually worth persisting.

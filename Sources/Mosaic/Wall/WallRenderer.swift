@@ -77,15 +77,23 @@ final class WallRenderer {
     private static let coreRadius: CGFloat = 24
     /// How much the void grows when the cursor is over the wall.
     ///
-    /// A *ratio*, not the plan's literal 180pt → 320pt. Those numbers predate
-    /// Phase 2 measuring what a tile actually is: at a 160pt base row height the
-    /// widest tile's circumradius alone is ~179pt, and the monotonicity
-    /// precondition `R >= 2*(coreRadius + r_eff)` then forces R to at least
-    /// ~406pt. Both literals sit under that floor, so both clamped to it and the
-    /// hover stage silently did nothing — the spring below ran every frame and
-    /// its output never once escaped the clamp. Keeping the plan's 320/180
-    /// proportion off the measured floor restores the stage the plan asked for.
-    private static let hoverRadiusMultiple: CGFloat = 320.0 / 180.0
+    /// A *ratio* off the measured floor, not the plan's literal 180pt → 320pt.
+    /// Those numbers predate Phase 2 measuring what a tile actually is: the
+    /// monotonicity precondition `R >= 2*(coreRadius + r_eff)` puts the floor near
+    /// 300pt, so both literals sat under it, both clamped to it, and the hover
+    /// stage silently did nothing.
+    ///
+    /// Above the plan's original 320/180 ≈ 1.78 because the void reaching further
+    /// is what puts more tiles in motion at once — the honeycomb reads as a crowd
+    /// parting, and a crowd needs numbers.
+    private static let hoverRadiusMultiple: CGFloat = 2.4
+    /// How much the tile under the cursor grows. Set by eye.
+    ///
+    /// It reads as bigger than it sounds: the focal tile is exempt from the
+    /// displacement pushing everything else away, so it holds still at the centre
+    /// of a void that is itself opening. Requests the 1024px `focal` bucket, which
+    /// is why it can grow this far without going soft.
+    private static let focalScale: CGFloat = 2.3
     private static let positionFrequency: CGFloat = 11
     private static let scaleFrequency: CGFloat = 13
     private static let crystalliseOffset: CGFloat = 14
@@ -560,7 +568,7 @@ final class WallRenderer {
             } else {
                 slots[available].position = candidate.frame.center
                 slots[available].velocity = .zero
-                slots[available].scale = candidate.id == currentFocalID ? 1.5 : 1
+                slots[available].scale = candidate.id == currentFocalID ? Self.focalScale : 1
                 slots[available].scaleVelocity = 0
                 slots[available].revealAt = timestamp
             }
@@ -591,12 +599,12 @@ final class WallRenderer {
                 cellIndex: position
             )
         }
-        let targetScale: CGFloat = timestamp < slots[position].revealAt ? 0.001 : (isFocal ? 1.5 : 1)
+        let targetScale: CGFloat = timestamp < slots[position].revealAt ? 0.001 : (isFocal ? Self.focalScale : 1)
 
         if reduceMotion {
             slots[position].position = targetPosition
             slots[position].velocity = .zero
-            slots[position].scale = isFocal ? 1.5 : 1
+            slots[position].scale = isFocal ? Self.focalScale : 1
             slots[position].scaleVelocity = 0
         } else {
             let horizontal = GravityField.spring(
