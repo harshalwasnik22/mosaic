@@ -25,16 +25,16 @@ struct WallPlan {
     /// Row height rather than tile width, because the row is what the packer
     /// controls.
     ///
-    /// Smaller than the 160pt Phase 2 measured with: more, smaller tiles are what
-    /// make the gravity void read as a crowd parting rather than four rectangles
-    /// sliding. Sharpness improves rather than suffers — at 118pt a landscape tile
-    /// is 177pt wide, well inside the 276pt median the probed 352px wall bucket
-    /// delivers (`docs/phase-1-findings.md`), so tiles are still downscaled rather
-    /// than stretched.
+    /// Set by eye, between the 160pt Phase 2 measured with and the 118pt that
+    /// proved too small: enough tiles for the void to read as a crowd parting,
+    /// without shrinking any one photograph past being worth looking at.
     ///
-    /// The ceiling on shrinking this is the layer pool, not the image quality:
+    /// Sharpness is not the constraint in this range — at 140pt a landscape tile
+    /// is 210pt wide, inside the 276pt median the probed 352px wall bucket
+    /// delivers (`docs/phase-1-findings.md`), so tiles are still downscaled rather
+    /// than stretched. The real ceiling on shrinking this is the layer pool:
     /// `effectiveLayerBound` grows as tiles shrink and clamps at 256.
-    static let baseRowHeight: CGFloat = 118
+    static let baseRowHeight: CGFloat = 140
     /// Set by eye, not derived. The packer counts `n` gaps per row rather than
     /// `n − 1`, so this is also the gap across the horizontal wrap seam — raising
     /// it widens the seam and the interior identically, which is what keeps the
