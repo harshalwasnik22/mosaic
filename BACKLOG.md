@@ -1,17 +1,48 @@
 # Backlog
 
-> **RESUME HERE** — Phase 2 is committed (`d484557`) and measured
-> (`docs/phase-2-findings.md`). **Phase 3 is in progress**: drift, gravity void,
-> focal cell with hysteresis, crystallise, accessibility, Reduce Motion.
-> Task plan: `docs/plans/active/phase-3-moments-wall.md` — T1 (pure `GravityField`
-> + culling) → T2 (`WallRenderer`) → T3 (view, input, a11y, Reduce Motion),
-> strictly sequential. Architecture: `~/.claude/plans/rustling-hugging-llama.md` §5.
+> **RESUME HERE** — Phase 3 is **written and committed but not yet verified**
+> (`9e3beb1`, `7d985f2`, `8cac65b`). The wall animates: drift, gravity void, focal
+> with hysteresis, crystallise, accessibility, Reduce Motion.
+> Plan: `docs/plans/active/phase-3-moments-wall.md`.
 >
-> **The eye judgement on the wall is still not made.** Phase 3 assumes
-> proportional bucket weighting is kept (findings §1), so the wall stays ~80%
-> portrait. Reversing it is one function in `RotationDeck` and no rework — but
-> nobody has looked yet. Once T3 lands, Reduce Motion gives the still render that
-> `StaticWallView` used to provide.
+> **Next action is 10 minutes at the window, and only you can do it.** 63 tests
+> pass and the bundle builds, but every criterion that decides whether the wall is
+> actually good — B1, B2, B3, B5 and all six C criteria — is a runtime observation.
+> None has been made. `Scripts/bundle.sh`, `open build/Mosaic.app`, then work the
+> checklist under "Manual verification" below. Do not write Phase 4 until it passes.
+
+## Manual verification — Phase 3 (nothing below has been done)
+
+Open the app with the HUD on (**Metrics** in the toolbar). The HUD was extended
+this phase specifically to make these readable.
+
+1. **B1 — 60fps.** Leave the wall drifting 60 seconds. HUD `frame` median must
+   stay under 16.6 ms and `dropped` must not climb steadily.
+2. **B2 — layer bound.** Drag the window from small to full screen. HUD
+   `layers` must never exceed `bound`.
+3. **B3 — the deck is built once.** HUD `deck builds` must read **1** after a
+   resize sweep. If it climbs on resize, the `O(library)` shuffle is back on the
+   resize path and photographs are being re-dealt under the cursor.
+4. **B5 — seams.** Watch 60 seconds for a vertical or horizontal stripe where the
+   torus wraps.
+5. **C1 — VoiceOver.** Cmd-F5, tab into the wall, confirm cells are reachable and
+   read out with a date or place.
+6. **C2/C3 — Reduce Motion.** System Settings → Accessibility → Display → Reduce
+   Motion. Wall must go **completely** still — no drift, no crystallise, no
+   gravity — while the focal tile still follows the cursor. Toggle it back with
+   the app running; it must react without a relaunch.
+7. **C4 — keyboard.** Arrows move the focal cell, Return, Escape, Tab.
+8. **C5 — occlusion.** Cover the window with another app. CPU should fall to
+   ~zero.
+9. **C6 — hit testing.** Move the cursor so the void is wide open, then click a
+   tile at the edge of the void. The tile you clicked must be the tile that
+   responds — not its neighbour. This one had a real bug; it is the one most
+   worth actually trying.
+
+Also still unjudged: **the wall is ~80% portrait** because the library is
+(`docs/phase-2-findings.md` §1). Phase 3 assumed proportional weighting is kept.
+Reversing it is one function in `RotationDeck` and no rework — but decide it now
+that the wall moves.
 
 ## Blocked on you
 
