@@ -15,7 +15,18 @@ struct LibraryView: View {
     @State private var service = ThumbnailService()
     @State private var stats = ThumbnailService.Stats()
     @State private var wallPixelSize = ThumbnailService.defaultWallPixelSize
+    @State private var isWallDescriptorReady = false
     @State private var showHUD = true
+    @State private var presentation = Presentation.wall
+
+    /// The wall is the front page; the grid stays reachable because it is the
+    /// honest view of the library and the one that surfaces problems the wall's
+    /// sampling would hide.
+    private enum Presentation: String, CaseIterable, Identifiable {
+        case wall = "Wall"
+        case grid = "Grid"
+        var id: Self { self }
+    }
 
     /// How many assets to sample for the bucket probe. Phase 0 found the
     /// threshold to be a sharp policy constant rather than a per-asset property,
@@ -36,6 +47,10 @@ struct LibraryView: View {
             }
         }
         .toolbar {
+            Picker("View", selection: $presentation) {
+                ForEach(Presentation.allCases) { Text($0.rawValue).tag($0) }
+            }
+            .pickerStyle(.segmented)
             Toggle("Metrics", isOn: $showHUD)
         }
         .task {
@@ -47,6 +62,7 @@ struct LibraryView: View {
             wallPixelSize = await service.probeWallSize(
                 sample: source.index.evenlySpacedSample(Self.probeSampleSize)
             )
+            isWallDescriptorReady = true
             await service.warm(assetIDs: source.index.assets.prefix(Self.warmCount).map(\.id))
             await HeadlessRun.reportAndExitIfRequested(source: source, wallPixelSize: wallPixelSize)
         }
@@ -68,7 +84,29 @@ struct LibraryView: View {
         case .unauthorized(let status):
             unauthorized(status)
         case .ready:
-            grid
+            if isWallDescriptorReady {
+                library
+            } else {
+                message("Reading the library…")
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var library: some View {
+        Group {
+            switch presentation {
+            case .wall:
+                StaticWallView(
+                    index: source.index,
+                    indexRevision: source.reloadCount,
+                    service: service
+                )
+            case .grid: grid
+            }
+        }
+        .safeAreaInset(edge: .top) {
+            if source.isLimited { limitedNotice }
         }
     }
 
@@ -84,9 +122,6 @@ struct LibraryView: View {
                 }
             }
             .padding(2)
-        }
-        .safeAreaInset(edge: .top) {
-            if source.isLimited { limitedNotice }
         }
     }
 
@@ -127,13 +162,13 @@ struct LibraryView: View {
     }
 }
 
-/// One tile.
+/// One tile, shared by the grid and the static wall.
 ///
 /// The `.task(id:)` is doing real work beyond fetching: when the tile scrolls away
 /// SwiftUI cancels it, the `AsyncStream` terminates, and the underlying PhotoKit
 /// request is cancelled with it. That is the cancellation path the wall depends on,
 /// exercised here rather than first tried in Phase 3.
-private struct ThumbnailTile: View {
+struct ThumbnailTile: View {
     let asset: MediaAsset
     let service: ThumbnailService
 
@@ -211,6 +246,7 @@ enum HeadlessRun {
             log.info(String(format: "%5.1f%%  %@ (%d)",
                             Double(count) / Double(total) * 100, reason.rawValue, count))
         }
+        reportWallLayout(index: source.index, log: log)
         log.info("resident: \(residentMemoryBytes() / 1024 / 1024) MB")
 
         if source.index.isEmpty {
@@ -220,5 +256,46 @@ enum HeadlessRun {
         }
         log.finish()
         NSApp.terminate(nil)
+    }
+
+    /// Phase 2 evidence against the real library rather than synthetic aspects:
+    /// what the bucket mix actually looks like, how long a torus takes to pack,
+    /// and whether the derived period covers the viewport.
+    private static let reportViewport = CGSize(width: 1440, height: 900)
+
+    @MainActor
+    private static func reportWallLayout(index: MediaIndex, log: SpikeLog) {
+        let planStart = ContinuousClock.now
+        let plan = WallPlan(index: index, viewport: reportViewport)
+        let planMilliseconds = milliseconds(since: planStart)
+
+        // Timed apart because the two halves scale differently and Phase 3 has to
+        // know which one it is paying for: the deck shuffles the whole library
+        // — O(assets) — while the packing only ever touches the ~60 cells that fit
+        // the viewport. If the cost is the deck, Phase 3 must build it once and
+        // keep it rather than rebuild per resize.
+        let deckStart = ContinuousClock.now
+        let deck = RotationDeck(assets: index.assets, seed: WallPlan.seed)
+        let deckMilliseconds = milliseconds(since: deckStart)
+
+        let mix = deck.bucketWeights
+        let total = max(index.count, 1)
+        let mixSummary = AspectBucket.allCases.compactMap { bucket -> String? in
+            guard let count = mix[bucket] else { return nil }
+            return String(format: "%@ %.0f%%", bucket.rawValue, Double(count) / Double(total) * 100)
+        }.joined(separator: "  ")
+
+        log.info("bucket mix: \(mixSummary)")
+        log.info(String(format: "wall layout: %d rows, %d tiles, period %.0f×%.0f",
+                        plan.rowCount, plan.tiles.count,
+                        plan.period.width, plan.period.height))
+        log.info(String(format: "wall build: %.1f ms total, of which deck shuffle %.1f ms",
+                        planMilliseconds, deckMilliseconds))
+    }
+
+    private static func milliseconds(since start: ContinuousClock.Instant) -> Double {
+        let elapsed = ContinuousClock.now - start
+        return Double(elapsed.components.seconds) * 1000
+            + Double(elapsed.components.attoseconds) / 1e15
     }
 }
