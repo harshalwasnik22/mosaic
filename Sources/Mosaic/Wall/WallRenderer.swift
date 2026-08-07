@@ -98,6 +98,10 @@ final class WallRenderer {
     private static let scaleFrequency: CGFloat = 13
     private static let crystalliseOffset: CGFloat = 14
     private static let crystalliseStagger: CFTimeInterval = 0.32
+    /// Below this the camera is treated as fully closed. The spring approaches zero
+    /// asymptotically and would otherwise hold the wall a fraction of a point off
+    /// its resting position forever — and, worse, keep deck rotation suppressed.
+    private static let cameraSettleEpsilon: CGFloat = 0.001
 
     /// WallLayout's tallest possible wide tile, plus the protected core. This
     /// provides rows outside both vertical edges before the exact layout exists.
@@ -143,6 +147,16 @@ final class WallRenderer {
     private var suppressesCursorFocal = false
     private var reduceMotion = false
     private var previousDisplayTimestamp: CFTimeInterval?
+    /// The cell detail is open on. A *copy* rather than a logical cell: the camera
+    /// centres one particular copy, and pinning it is what stops the wall's other
+    /// copies of the same photograph from being a candidate to swap in underneath.
+    private var detailFocalID: CellCopyID?
+    /// Retained through the closing animation so the retreating camera still has a
+    /// cell to resolve its pan against. Cleared once the pan reaches zero.
+    private var lastDetailFocalID: CellCopyID?
+    private var detailProgress: CGFloat = 0
+    private var detailProgressVelocity: CGFloat = 0
+    private var pan = CGPoint.zero
 
     init(
         rootLayer: CALayer,
@@ -178,7 +192,12 @@ final class WallRenderer {
     }
 
     func setCursor(_ point: CGPoint?) {
-        if point != cursor { suppressesCursorFocal = false }
+        // While detail is open the focal cell *is* the opened photograph, and it
+        // has to stay that way: focal is what exempts it from gravity, scales it up
+        // and lifts its zPosition. Letting a mouse move hand focal to a neighbour
+        // would shrink the opened photo and drop it behind the wall while the
+        // camera went on holding it at centre.
+        if point != cursor, !isDetailOpen { suppressesCursorFocal = false }
         cursor = point
     }
 
@@ -257,9 +276,14 @@ final class WallRenderer {
                 < navigationScore(from: origin, to: second.1.position, direction: direction)
         }
         guard let focalID = selected?.1.copyID else { return }
+        let retargetsDetail = isDetailOpen
         cursor = nil
-        suppressesCursorFocal = false
+        suppressesCursorFocal = retargetsDetail
         changeFocal(to: focalID)
+        if retargetsDetail {
+            detailFocalID = focalID
+            lastDetailFocalID = focalID
+        }
     }
 
     func clearFocal() {
@@ -268,14 +292,37 @@ final class WallRenderer {
         changeFocal(to: nil)
     }
 
-    /// Phase 4 installs the detail transition at this hook.
-    func openFocusedDetail() {}
+    var isDetailOpen: Bool { detailFocalID != nil }
 
+    /// Opens detail on whatever is currently focal. The camera does the rest — see
+    /// `cameraPan(for:)`.
+    func openFocusedDetail() {
+        guard let currentFocalID, detailFocalID != currentFocalID else { return }
+        detailFocalID = currentFocalID
+        lastDetailFocalID = currentFocalID
+        // The cursor must stop steering the focal cell, or moving the mouse would
+        // re-target detail to whatever it passes over.
+        cursor = nil
+        suppressesCursorFocal = true
+    }
+
+    func closeDetail() {
+        guard detailFocalID != nil else { return }
+        detailFocalID = nil
+        suppressesCursorFocal = false
+    }
+
+    /// A click both focuses and opens: this phase's premise is that clicking a
+    /// photograph is what opens it.
     func focusCell(at point: CGPoint) {
-        guard let hit = hitTestCell(at: point) else { return }
+        guard let hit = hitTestCell(at: point) else {
+            closeDetail()
+            return
+        }
         cursor = nil
         suppressesCursorFocal = false
         changeFocal(to: hit)
+        openFocusedDetail()
     }
 
     func invalidate() {
@@ -367,6 +414,11 @@ final class WallRenderer {
         previousFrames.removeAll(keepingCapacity: true)
         currentCandidates.removeAll(keepingCapacity: true)
         currentFocalID = nil
+        detailFocalID = nil
+        lastDetailFocalID = nil
+        detailProgress = 0
+        detailProgressVelocity = 0
+        pan = .zero
         previousDisplayTimestamp = nil
         drawFrame(timestamp: CACurrentMediaTime(), deltaTime: 0, advancePhases: false)
         metrics.setVisibleCellCount(accessibilityItems().count)
@@ -453,6 +505,8 @@ final class WallRenderer {
             radiusVelocity = radiusStep.velocity
         }
 
+        advanceCamera(deltaTime: deltaTime)
+
         let candidates = visibleCandidates()
         rotateDeckForExitedCopies(candidates)
         selectCursorFocal(from: candidates)
@@ -469,8 +523,72 @@ final class WallRenderer {
         currentCandidates = assignedCandidates
     }
 
+    /// Where a copy sits on screen before the camera is applied.
+    ///
+    /// Derived from the layout rather than looked up in `currentCandidates`,
+    /// because the pan has to be known *before* candidates are gathered — the
+    /// camera decides which part of the wall is on screen at all.
+    private func unpannedCentre(of copyID: CellCopyID) -> CGPoint? {
+        guard let specification = specifications[copyID.logical],
+              copyID.logical.row < rowPhases.count,
+              layout.period.width > 0 else { return nil }
+        let offset = rowPhases[copyID.logical.row] + CGFloat(copyID.copy) * layout.period.width
+        return specification.frame.offsetBy(dx: offset, dy: 0).center
+    }
+
+    /// Springs the open/close transition and recomputes the pan from scratch every
+    /// frame. Recomputing rather than integrating is the point: the focal cell's
+    /// row is still drifting, so a pan carried over from last frame would be stale
+    /// by exactly the distance the row moved.
+    private func advanceCamera(deltaTime: CGFloat) {
+        let target: CGFloat = detailFocalID == nil ? 0 : 1
+        if reduceMotion {
+            // Reduce Motion forbids the animation, not the layout: detail still
+            // centres its photograph, it just cuts there instead of panning.
+            detailProgress = target
+            detailProgressVelocity = 0
+        } else {
+            let step = GravityField.spring(
+                position: detailProgress,
+                velocity: detailProgressVelocity,
+                target: target,
+                deltaTime: deltaTime,
+                angularFrequency: Self.positionFrequency
+            )
+            detailProgress = step.position
+            detailProgressVelocity = step.velocity
+        }
+
+        if detailFocalID == nil, detailProgress <= Self.cameraSettleEpsilon {
+            detailProgress = 0
+            detailProgressVelocity = 0
+            lastDetailFocalID = nil
+            pan = .zero
+            return
+        }
+        // While closing there is no focal cell to aim at any more, so the pan keeps
+        // resolving against the cell it *was* opened on until it reaches zero —
+        // otherwise the wall would snap back in a single frame.
+        guard let anchor = detailFocalID ?? lastDetailFocalID,
+              let focalCentre = unpannedCentre(of: anchor) else {
+            pan = .zero
+            return
+        }
+        pan = WallCamera.pan(
+            focalCentre: focalCentre,
+            viewportCentre: CGPoint(x: viewport.midX, y: viewport.midY),
+            progress: detailProgress
+        )
+    }
+
     private func visibleCandidates() -> [ScreenCandidate] {
-        let expanded = viewport.insetBy(dx: -maximumDisplacement, dy: -maximumDisplacement)
+        // Query the layout through the camera: shift the window by -pan, then shift
+        // the frames it returns back by +pan. Skipping this and panning the root
+        // layer instead would leave the wall's leading edge unpopulated, because
+        // the candidate window would still be centred on the un-panned viewport.
+        let expanded = viewport
+            .insetBy(dx: -maximumDisplacement, dy: -maximumDisplacement)
+            .offsetBy(dx: -pan.x, dy: -pan.y)
         let layoutViewport = expanded.offsetBy(dx: 0, dy: Self.layoutMargin)
         let visible = layout.visibleCells(in: layoutViewport, rowPhases: rowPhases)
         let candidates = visible.compactMap { visibleCell -> ScreenCandidate? in
@@ -484,7 +602,7 @@ final class WallRenderer {
             let copy = Int(copyOffset.rounded())
             return ScreenCandidate(
                 id: CellCopyID(logical: logicalID, copy: copy),
-                frame: visibleCell.frame.offsetBy(dx: 0, dy: -Self.layoutMargin)
+                frame: visibleCell.frame.offsetBy(dx: pan.x, dy: pan.y - Self.layoutMargin)
             )
         }
         guard candidates.count > slots.count else { return candidates }
@@ -507,7 +625,8 @@ final class WallRenderer {
                     viewport: viewport,
                     movingRight: movingRightByRow[candidate.id.logical.row]
                   ),
-                  let specification = specifications[candidate.id.logical],
+                  let specification = specifications[candidate.id.logical] else { continue }
+            guard detailProgress <= Self.cameraSettleEpsilon,
                   let nextAsset = deckState.deck.next(
                     bucket: specification.bucket,
                     preferring: specification.prominence

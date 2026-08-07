@@ -122,7 +122,12 @@ final class MomentsWallHostView: NSView {
         case 125: renderer.moveFocal(.down)
         case 126: renderer.moveFocal(.up)
         case 36, 76: renderer.openFocusedDetail()
-        case 53: renderer.clearFocal()
+        case 53:
+            if renderer.isDetailOpen {
+                renderer.closeDetail()
+            } else {
+                renderer.clearFocal()
+            }
         case 48: window?.makeFirstResponder(self)
         default: super.keyDown(with: event)
         }
