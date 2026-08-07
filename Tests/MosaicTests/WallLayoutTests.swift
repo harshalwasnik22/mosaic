@@ -36,6 +36,60 @@ private func isClose(_ a: CGFloat, _ b: CGFloat, tolerance: CGFloat = 1e-9) -> B
 @Suite("Wall layout — justified rows on a torus")
 struct WallLayoutTests {
 
+    @Test("Culling matches a brute-force scan at and around every wrap seam")
+    func cullingMatchesBruteForceAcrossWrapSeams() {
+        let layout = makeLayout()
+        let viewport = CGRect(x: -180, y: 100, width: 900, height: 500)
+        let phases: [CGFloat] = [
+            -layout.period.width - 0.01, -layout.period.width, -layout.period.width + 0.01,
+            -0.01, 0, 0.01,
+            layout.period.width - 0.01, layout.period.width, layout.period.width + 0.01,
+            layout.period.width * 12.5,
+        ]
+
+        for phase in phases {
+            let rowPhases = Array(repeating: phase, count: layout.rows.count)
+            #expect(layout.visibleCells(in: viewport, rowPhases: rowPhases)
+                    == bruteForceVisibleCells(layout: layout, viewport: viewport, rowPhases: rowPhases))
+        }
+    }
+
+    @Test("Full-wrap detection fires once after a cell fully leaves, in either direction")
+    func fullWrapDetection() {
+        let layout = makeLayout()
+        let viewport = CGRect(origin: .zero, size: layout.period)
+
+        for row in layout.rows {
+            for cell in row.cells {
+                // Exactly one exit per traversal, in either direction. A cell that
+                // travels a whole period leaves the viewport once and only once —
+                // more than one would deal a fresh asset into a cell the user can
+                // still see.
+                #expect(exitCount(cell: cell.frame, viewport: viewport, period: layout.period.width, movingRight: true) == 1)
+                #expect(exitCount(cell: cell.frame, viewport: viewport, period: layout.period.width, movingRight: false) == 1)
+
+                // Still partly on screen: not an exit.
+                #expect(!WallLayout.hasFullyExitedViewport(
+                    previousFrame: cell.frame,
+                    currentFrame: cell.frame.offsetBy(dx: cell.frame.width / 2, dy: 0),
+                    viewport: viewport,
+                    movingRight: true
+                ))
+
+                // The case the function's contract is really about: a cell that has
+                // already left on the right and reappears on the left is the *same*
+                // copy wrapping, not a second exit. Counting it would advance the
+                // deck twice per period and skip an asset every lap.
+                #expect(!WallLayout.hasFullyExitedViewport(
+                    previousFrame: cell.frame.offsetBy(dx: layout.period.width, dy: 0),
+                    currentFrame: cell.frame,
+                    viewport: viewport,
+                    movingRight: true
+                ))
+            }
+        }
+    }
+
     /// THE regression test. The first design computed widths from aspect and then
     /// normalised the widths to fill the row, which silently changed every aspect
     /// ratio on screen. Deriving height from the fit is what keeps this true.
@@ -197,6 +251,55 @@ struct WallLayoutTests {
         let ordinaryMean = ordinary.reduce(0, +) / CGFloat(ordinary.count)
         #expect(prominentMean > ordinaryMean)
     }
+}
+
+private func bruteForceVisibleCells(
+    layout: WallLayout,
+    viewport: CGRect,
+    rowPhases: [CGFloat]
+) -> [WallLayout.VisibleCell] {
+    var visible: [WallLayout.VisibleCell] = []
+    for (rowIndex, row) in layout.rows.enumerated() {
+        for (cellIndex, cell) in row.cells.enumerated() {
+            for copy in -20...20 {
+                let frame = cell.frame.offsetBy(dx: rowPhases[rowIndex] + CGFloat(copy) * layout.period.width, dy: 0)
+                if frame.intersects(viewport) {
+                    visible.append(WallLayout.VisibleCell(rowIndex: rowIndex, cellIndex: cellIndex, frame: frame))
+                }
+            }
+        }
+    }
+    return visible.sorted { lhs, rhs in
+        if lhs.rowIndex != rhs.rowIndex { return lhs.rowIndex < rhs.rowIndex }
+        if lhs.frame.minX != rhs.frame.minX { return lhs.frame.minX < rhs.frame.minX }
+        return lhs.cellIndex < rhs.cellIndex
+    }
+}
+
+/// Walks one cell across a full period in 5pt steps and counts exit events.
+///
+/// One traversal, not several: a cell that keeps travelling in one direction
+/// without the renderer's wrap leaves the viewport exactly once, so repeating the
+/// walk would only multiply the same answer.
+private func exitCount(cell: CGRect, viewport: CGRect, period: CGFloat, movingRight: Bool) -> Int {
+    let step: CGFloat = movingRight ? 5 : -5
+    var previousFrame = cell
+    var phase: CGFloat = 0
+    var count = 0
+    repeat {
+        phase += step
+        let frame = cell.offsetBy(dx: phase, dy: 0)
+        if WallLayout.hasFullyExitedViewport(
+            previousFrame: previousFrame,
+            currentFrame: frame,
+            viewport: viewport,
+            movingRight: movingRight
+        ) {
+            count += 1
+        }
+        previousFrame = frame
+    } while abs(phase) < period
+    return count
 }
 
 @Suite("Seeded generator")

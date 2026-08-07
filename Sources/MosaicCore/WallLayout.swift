@@ -50,6 +50,20 @@ public struct WallLayout: Sendable, Equatable {
         public let cells: [Cell]
     }
 
+    /// A cell copy in screen coordinates. A torus cell can appear more than once
+    /// when a viewport spans several periods, so its frame identifies that copy.
+    public struct VisibleCell: Sendable, Equatable {
+        public let rowIndex: Int
+        public let cellIndex: Int
+        public let frame: CGRect
+
+        public init(rowIndex: Int, cellIndex: Int, frame: CGRect) {
+            self.rowIndex = rowIndex
+            self.cellIndex = cellIndex
+            self.frame = frame
+        }
+    }
+
     public let rows: [Row]
 
     /// The wrap period. `width` is what was asked for; `height` is *derived* from
@@ -58,6 +72,58 @@ public struct WallLayout: Sendable, Equatable {
     public let period: CGSize
 
     public var cellCount: Int { rows.reduce(0) { $0 + $1.cells.count } }
+
+    /// Finds the currently visible copies without scanning an entire row for each
+    /// period copy. `rowPhases` may be unbounded; wrapping is represented by the
+    /// translated copies rather than by changing the layout's stable geometry.
+    public func visibleCells(in viewport: CGRect, rowPhases: [CGFloat]) -> [VisibleCell] {
+        precondition(rowPhases.count == rows.count, "rowPhases must contain one phase per row")
+        guard !viewport.isEmpty, !viewport.isNull, period.width > 0 else { return [] }
+
+        var visible: [VisibleCell] = []
+        for (rowIndex, row) in rows.enumerated() {
+            guard row.y < viewport.maxY, row.y + row.height > viewport.minY else { continue }
+            let phase = rowPhases[rowIndex]
+            precondition(phase.isFinite, "row phases must be finite")
+
+            let firstCopy = Int(floor((viewport.minX - phase) / period.width)) - 1
+            let lastCopy = Int(ceil((viewport.maxX - phase) / period.width)) + 1
+            for copy in firstCopy...lastCopy {
+                let offset = phase + CGFloat(copy) * period.width
+                var cellIndex = Self.firstCellEnding(after: viewport.minX - offset, in: row.cells)
+                while cellIndex < row.cells.count {
+                    let cell = row.cells[cellIndex]
+                    guard cell.frame.minX + offset <= viewport.maxX else { break }
+                    let frame = cell.frame.offsetBy(dx: offset, dy: 0)
+                    if frame.intersects(viewport) {
+                        visible.append(VisibleCell(rowIndex: rowIndex, cellIndex: cellIndex, frame: frame))
+                    }
+                    cellIndex += 1
+                }
+            }
+        }
+        // Already ordered by (row, x): rows iterate in order, copies ascend, and a
+        // copy's cells occupy a half-open period-wide span, so no cell of copy k can
+        // start after one of copy k+1. Sorting here would be a guaranteed no-op —
+        // the brute-force test is what holds the ordering to account.
+        return visible
+    }
+
+    /// Reports the one frame where a moving cell has entirely cleared the viewport.
+    /// Calling it with the cell's actual travel direction prevents a wrap reset from
+    /// being mistaken for a recycle event.
+    public static func hasFullyExitedViewport(
+        previousFrame: CGRect,
+        currentFrame: CGRect,
+        viewport: CGRect,
+        movingRight: Bool
+    ) -> Bool {
+        guard !currentFrame.intersects(viewport) else { return false }
+        if movingRight {
+            return previousFrame.minX < viewport.maxX && currentFrame.minX >= viewport.maxX
+        }
+        return previousFrame.maxX > viewport.minX && currentFrame.maxX <= viewport.minX
+    }
 
     /// How far a row's target height may stray from the base. It only decides
     /// where a row ends; the rendered height comes from the fit.
@@ -157,5 +223,19 @@ public struct WallLayout: Sendable, Equatable {
             if roll < 0 { return entry.bucket }
         }
         return weighted[weighted.count - 1].bucket
+    }
+
+    private static func firstCellEnding(after x: CGFloat, in cells: [Cell]) -> Int {
+        var lowerBound = 0
+        var upperBound = cells.count
+        while lowerBound < upperBound {
+            let middle = (lowerBound + upperBound) / 2
+            if cells[middle].frame.maxX < x {
+                lowerBound = middle + 1
+            } else {
+                upperBound = middle
+            }
+        }
+        return lowerBound
     }
 }

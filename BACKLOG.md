@@ -1,16 +1,17 @@
 # Backlog
 
-> **RESUME HERE** — Phase 2 is complete and measured (`docs/phase-2-findings.md`).
-> The packing math is proven: 55 tests pass, and `StaticWallView` renders the torus
-> with no motion in it.
-> Next is **Phase 3: the Moments wall animation** — drift, gravity void, focal cell
-> with hysteresis, crystallise, accessibility, Reduce Motion.
-> Plan: `~/.claude/plans/rustling-hugging-llama.md`.
+> **RESUME HERE** — Phase 2 is committed (`d484557`) and measured
+> (`docs/phase-2-findings.md`). **Phase 3 is in progress**: drift, gravity void,
+> focal cell with hysteresis, crystallise, accessibility, Reduce Motion.
+> Task plan: `docs/plans/active/phase-3-moments-wall.md` — T1 (pure `GravityField`
+> + culling) → T2 (`WallRenderer`) → T3 (view, input, a11y, Reduce Motion),
+> strictly sequential. Architecture: `~/.claude/plans/rustling-hugging-llama.md` §5.
 >
-> **Before writing Phase 3 code, look at the static wall.** `Scripts/bundle.sh`,
-> open the app, pick **Wall** in the toolbar. It is 80% portrait tiles by design
-> (§1 of the findings) and whether that reads well is an eye judgement nobody has
-> made yet.
+> **The eye judgement on the wall is still not made.** Phase 3 assumes
+> proportional bucket weighting is kept (findings §1), so the wall stays ~80%
+> portrait. Reversing it is one function in `RotationDeck` and no rework — but
+> nobody has looked yet. Once T3 lands, Reduce Motion gives the still render that
+> `StaticWallView` used to provide.
 
 ## Blocked on you
 
