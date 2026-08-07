@@ -198,9 +198,16 @@ Owns: `Sources/Mosaic/Wall/MomentsWallView.swift` (new),
 
 ## Ordering and concurrency
 
-**T1 → T2 → T3, strictly sequential, one writer.** T2 consumes T1's field and
-culling; T3 consumes T2's renderer. There is no independent work here to
-parallelise, so there is no worktree split.
+**T1 → T2+T3, sequential, one writer.** T2 consumes T1's field and culling; T3
+consumes T2's renderer. No independent work, so no worktree split.
+
+**Revised after T1 landed: T2 and T3 ship as one unit.** They were written as
+separate tasks, and that was wrong. Every criterion that decides whether the
+renderer is correct — B1's frame time, B2's layer bound, B5's seams — can only be
+observed through a window, and the window is T3. Splitting them would hand a
+renderer to an agent that cannot run it and defer all six B criteria to a later
+task's verification, which is how unverified work gets called done. The file
+ownership below is unchanged; only the delegation boundary moved.
 
 ## Risks
 

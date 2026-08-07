@@ -97,7 +97,7 @@ struct LibraryView: View {
         Group {
             switch presentation {
             case .wall:
-                StaticWallView(
+                MomentsWallView(
                     index: source.index,
                     indexRevision: source.reloadCount,
                     service: service

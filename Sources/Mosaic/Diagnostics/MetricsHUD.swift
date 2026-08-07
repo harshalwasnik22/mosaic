@@ -1,4 +1,5 @@
 import Foundation
+import Observation
 import SwiftUI
 
 /// Resident memory of this process, in bytes.
@@ -19,19 +20,82 @@ func residentMemoryBytes() -> UInt64 {
     return result == KERN_SUCCESS ? info.resident_size : 0
 }
 
+@MainActor
+@Observable
+final class WallMetrics {
+    static let shared = WallMetrics()
+
+    private(set) var medianFrameMilliseconds: Double = 0
+    private(set) var droppedFrames = 0
+    private(set) var liveLayerCount = 0
+    private(set) var layerBound = 0
+    private(set) var deckBuildCount = 0
+    private(set) var staleThumbnailCount = 0
+    private(set) var visibleCellCount = 0
+
+    @ObservationIgnored private var frameSamples: [(timestamp: CFTimeInterval, milliseconds: Double)] = []
+    @ObservationIgnored private var previousTimestamp: CFTimeInterval?
+    @ObservationIgnored private var framesUntilPublish = 0
+
+    private init() {}
+
+    func recordFrame(
+        timestamp: CFTimeInterval,
+        renderMilliseconds: Double,
+        expectedDuration: CFTimeInterval
+    ) {
+        if let previousTimestamp, expectedDuration > 0 {
+            let elapsed = timestamp - previousTimestamp
+            let elapsedFrames = Int((elapsed / expectedDuration).rounded())
+            if elapsedFrames > 1 { droppedFrames += elapsedFrames - 1 }
+        }
+        previousTimestamp = timestamp
+
+        frameSamples.append((timestamp, renderMilliseconds))
+        let windowStart = timestamp - 60
+        frameSamples.removeAll { $0.timestamp < windowStart }
+
+        framesUntilPublish -= 1
+        guard framesUntilPublish <= 0 else { return }
+        framesUntilPublish = 15
+        let ordered = frameSamples.map(\.milliseconds).sorted()
+        guard !ordered.isEmpty else { return }
+        medianFrameMilliseconds = ordered[ordered.count / 2]
+    }
+
+    func resetFrameClock() {
+        previousTimestamp = nil
+    }
+
+    func setLayerCounts(live: Int, bound: Int) {
+        liveLayerCount = live
+        layerBound = bound
+    }
+
+    func setVisibleCellCount(_ count: Int) {
+        visibleCellCount = count
+    }
+
+    func recordDeckBuild(revision: Int) {
+        deckBuildCount += 1
+        guard ProcessInfo.processInfo.environment["MOSAIC_EXIT_AFTER_LOAD"] == "1" else { return }
+        print("wall deck builds: \(deckBuildCount) (library revision \(revision))")
+    }
+
+    func recordStaleThumbnail() {
+        staleThumbnailCount += 1
+    }
+}
+
 /// Live counters, overlaid on the library.
-///
-/// Phase 1 has no animation loop yet, so there is no frame time or dropped-frame
-/// count to show — those arrive with the `CADisplayLink` in Phase 3. What it can
-/// show is everything that decides whether the wall will be smooth when it does
-/// arrive: the probed bucket size, how much of the library is coming back without
-/// the network, and whether the request window and cache are holding.
+@MainActor
 struct MetricsHUD: View {
     let source: PhotoKitSource
     let stats: ThumbnailService.Stats
     let wallPixelSize: CGFloat
 
     @State private var residentBytes: UInt64 = 0
+    @State private var wallMetrics = WallMetrics.shared
 
     /// Frequent enough to catch a climbing footprint while scrolling, cheap
     /// enough to be free — one `task_info` call.
@@ -44,6 +108,15 @@ struct MetricsHUD: View {
                 row("index build", format(duration))
             }
             row("wall bucket", "\(Int(wallPixelSize))px")
+            row("frame time", String(format: "%.2f ms", wallMetrics.medianFrameMilliseconds),
+                tint: wallMetrics.medianFrameMilliseconds > 16.6 ? .red : nil)
+            row("dropped frames", "\(wallMetrics.droppedFrames)",
+                tint: wallMetrics.droppedFrames > 0 ? .orange : nil)
+            row("live layers", "\(wallMetrics.liveLayerCount) / \(wallMetrics.layerBound)")
+            row("visible cells", "\(wallMetrics.visibleCellCount)")
+            row("deck builds", "\(wallMetrics.deckBuildCount)",
+                tint: wallMetrics.deckBuildCount > source.reloadCount + 1 ? .red : nil)
+            row("stale rejected", "\(wallMetrics.staleThumbnailCount)")
             row("requested", "\(stats.requested)")
             row("delivered", "\(stats.imagesDelivered)")
             row("cache hits", "\(stats.cacheHits)")
