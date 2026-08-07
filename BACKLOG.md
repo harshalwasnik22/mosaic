@@ -10,6 +10,13 @@
 > actually good — B1, B2, B3, B5 and all six C criteria — is a runtime observation.
 > None has been made. `Scripts/bundle.sh`, `open build/Mosaic.app`, then work the
 > checklist under "Manual verification" below. Do not write Phase 4 until it passes.
+>
+> **Phase 4 is captured, not approved**:
+> `docs/plans/active/phase-4-detail-overlay.md` — click opens the void further,
+> pins the photo while the wall slides behind it, and surfaces favourite / share /
+> download / add-to-column / delete plus prev-next arrows. It has **six open
+> questions that change what gets built**, including what a "column" is and
+> whether delete belongs on the front page at all. Answer those before any code.
 
 ## Manual verification — Phase 3 (nothing below has been done)
 
