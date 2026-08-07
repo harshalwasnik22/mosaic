@@ -70,8 +70,6 @@ final class WallRenderer {
         var revealAt: CFTimeInterval = 0
     }
 
-    private static var heldDeck: HeldDeck?
-
     // ponytail: 256 layers is the deliberate memory ceiling for Phase 3. If a
     // future wall needs to cover an 8K viewport, page the dropped outer ring in a
     // second pool after profiling instead of raising this without a memory budget.
@@ -147,7 +145,7 @@ final class WallRenderer {
         self.rootLayer = rootLayer
         self.index = index
         self.service = service
-        deckState = Self.deck(for: index, revision: revision, metrics: metrics)
+        deckState = Self.makeDeck(for: index, revision: revision, metrics: metrics)
         rootLayer.masksToBounds = true
         rootLayer.backgroundColor = NSColor.black.cgColor
     }
@@ -158,7 +156,7 @@ final class WallRenderer {
 
         cancelThumbnailTasks()
         self.index = index
-        deckState = Self.deck(for: index, revision: revision, metrics: metrics)
+        deckState = Self.makeDeck(for: index, revision: revision, metrics: metrics)
         latestAssets.removeAll(keepingCapacity: true)
         appearedCells.removeAll(keepingCapacity: true)
         rebuildLayout()
@@ -727,24 +725,21 @@ final class WallRenderer {
         thumbnailTasks.removeAll(keepingCapacity: true)
     }
 
-    /// Hit testing uses the field itself, with the same cell frame and slot index
-    /// used to produce the renderer's spring target. A second displacement formula
-    /// would diverge at the zero-distance fallback and along the support edge.
+    /// Hit testing reads each slot's *current* spring position and scale — the
+    /// exact values written to the layer on the last frame — never the spring's
+    /// target.
+    ///
+    /// Recomputing the target here looks equivalent and is not. The springs lag
+    /// their target by design, and that lag *is* the honeycomb reaction. Testing
+    /// against the target would therefore disagree with what is on screen for
+    /// precisely as long as the wall is still reacting, which is when the user is
+    /// most likely to click. Reading the slot also means there is only one
+    /// displacement formula in the renderer rather than two that must agree.
     private func hitTestCell(at point: CGPoint) -> CellCopyID? {
-        let field = gravityField
-        return currentCandidates.reversed().first { candidate in
+        currentCandidates.reversed().first { candidate in
             guard let slot = slots.firstIndex(where: { $0.copyID == candidate.id }) else { return false }
-            let centre: CGPoint
-            if reduceMotion || candidate.id == currentFocalID || cursor == nil {
-                centre = candidate.frame.center
-            } else {
-                centre = field.displacedCenter(
-                    cursor: cursor!,
-                    cellFrame: candidate.frame,
-                    cellIndex: slot
-                )
-            }
-            let scale: CGFloat = candidate.id == currentFocalID ? 1.5 : 1
+            let centre = slots[slot].position
+            let scale = slots[slot].scale
             let size = CGSize(width: candidate.frame.width * scale, height: candidate.frame.height * scale)
             return CGRect(
                 x: centre.x - size.width / 2,
@@ -786,18 +781,25 @@ final class WallRenderer {
         )
     }
 
-    private static func deck(
+    /// Builds this renderer's deck. Held for the renderer's lifetime and rebuilt
+    /// only when the library signature changes, which is what keeps the
+    /// `O(library)` shuffle off the resize path.
+    ///
+    /// Deliberately per-renderer rather than shared. `RotationDeck` is mutable —
+    /// `next` advances a cursor — so one instance behind a `WindowGroup` would let
+    /// two windows deal from the same piles: each wall would skip the assets the
+    /// other drew, and its sequence would depend on whether another window
+    /// happened to be drifting. Two walls should rotate independently, and the
+    /// seed already makes each one reproducible on its own.
+    private static func makeDeck(
         for index: MediaIndex,
         revision: Int,
         metrics: WallMetrics
     ) -> HeldDeck {
-        let signature = signature(for: index, revision: revision)
-        if let heldDeck, heldDeck.signature == signature { return heldDeck }
         let state = HeldDeck(
-            signature: signature,
+            signature: Self.signature(for: index, revision: revision),
             deck: RotationDeck(assets: index.assets, seed: WallPlan.seed)
         )
-        heldDeck = state
         metrics.recordDeckBuild(revision: revision)
         return state
     }
